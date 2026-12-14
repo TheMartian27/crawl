@@ -948,7 +948,7 @@ void putwch(char32_t chr)
     if (_headless_mode)
     {
         // simulate cursor movement and wrapping
-        headless_x += c ? wcwidth(chr) : 0;
+        headless_x += c ? ((chr >= 0x20 && chr < 0x7f) ? 1 : wcwidth(chr)) : 0;
         if (headless_x >= HEADLESS_COLS && headless_y >= HEADLESS_LINES)
         {
             headless_x = HEADLESS_COLS;

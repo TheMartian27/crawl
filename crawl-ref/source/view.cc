@@ -699,7 +699,8 @@ void viewwindow(bool show_updates, bool tiles_only, animation *a, view_renderer 
 #ifndef USE_TILE_LOCAL
             if (!tiles_only)
             {
-                puttext(crawl_view.viewp.x, crawl_view.viewp.y, vbuf);
+                if (!in_headless_mode())
+                    puttext(crawl_view.viewp.x, crawl_view.viewp.y, vbuf);
                 update_monster_pane();
             }
 #else

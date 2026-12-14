@@ -1987,6 +1987,9 @@ int update_monster_pane()
         vector<monster_info> mons;
         get_nearby_monster_info(mons);
 
+        if (in_headless_mode())
+            return mons.empty() ? -1 : 1;
+
         // Count how many groups of monsters there are.
         unsigned int lines_needed = mons.size();
         for (unsigned int i = 1; i < mons.size(); i++)
