@@ -163,9 +163,13 @@ void set_terrain_seen(const coord_def pos)
 {
     const dungeon_feature_type feat = env.grid(pos);
     map_cell* cell = &env.map_knowledge(pos);
+    const bool newly_seen = !(cell->flags & MAP_SEEN_FLAG);
+#ifdef USE_TILE
+    const bool terrain_changed = (cell->flags & MAP_CHANGED_FLAG) != 0;
+#endif
 
     // First time we've seen a notable feature.
-    if (!(cell->flags & MAP_SEEN_FLAG))
+    if (newly_seen)
     {
         _automap_from(pos.x, pos.y, _map_quality());
 
@@ -182,10 +186,15 @@ void set_terrain_seen(const coord_def pos)
     cell->flags |= MAP_SEEN_FLAG;
 
 #ifdef USE_TILE
-    // This may have changed the explore horizon, so update adjacent minimap
-    // squares as well.
-    for (adjacent_iterator ai(pos, false); ai; ++ai)
-        tiles.update_minimap(*ai);
+    if (newly_seen || terrain_changed)
+    {
+        // This may have changed the explore horizon, so update adjacent
+        // minimap squares as well.
+        for (adjacent_iterator ai(pos, false); ai; ++ai)
+            tiles.update_minimap(*ai);
+    }
+    else
+        tiles.update_minimap(pos);
 #endif
 }
 
