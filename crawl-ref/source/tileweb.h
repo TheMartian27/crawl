@@ -257,6 +257,13 @@ protected:
 
     void json_open(const string& name, char opener, char type);
     void json_close(bool erase_if_empty, char type);
+    void _sync_tile_map_knowledge(const coord_def &gc);
+    void _mcache_ref_cell(const coord_def &gc, bool inc);
+    static bool _cell_unchanged(const coord_def &gc,
+                                const screen_cell_t &current_sc,
+                                const screen_cell_t &next_sc,
+                                const map_cell &current_mc,
+                                const map_cell &next_mc);
 
     struct UIStackFrame
     {

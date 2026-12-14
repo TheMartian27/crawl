@@ -938,7 +938,14 @@ void draw_cell(screen_cell_t *cell, const coord_def &gc,
         _draw_outside_los(cell, gc); // in los bounds but not visible
 
 #ifdef USE_TILE
+#ifdef USE_TILE_LOCAL
     cell->tile.map_knowledge = map_bounds(gc) ? env.map_knowledge(gc) : map_cell();
+#else
+    if (map_bounds(gc))
+        cell->tile.map_knowledge.copy_terrain_from(env.map_knowledge(gc));
+    else
+        cell->tile.map_knowledge.clear();
+#endif
     cell->flash_colour = BLACK;
     cell->flash_alpha = flash_alpha;
 #endif

@@ -1613,6 +1613,88 @@ void TilesFramework::write_tile_with_flags(tile_with_flags_t t)
     }
 }
 
+bool TilesFramework::_cell_unchanged(const coord_def &gc,
+                                     const screen_cell_t &current_sc,
+                                     const screen_cell_t &next_sc,
+                                     const map_cell &current_mc,
+                                     const map_cell &next_mc)
+{
+    if (current_mc.feat() != next_mc.feat())
+        return false;
+    if (next_mc.monsterinfo() || current_mc.monsterinfo())
+        return false;
+
+    if (current_sc.glyph != next_sc.glyph)
+        return false;
+    if ((current_sc.colour != next_sc.colour || current_sc.glyph == ' ')
+        && next_sc.glyph != ' ')
+    {
+        return false;
+    }
+    if (current_sc.flash_colour != next_sc.flash_colour
+        || current_sc.flash_alpha != next_sc.flash_alpha)
+    {
+        return false;
+    }
+
+    const packed_cell &current_pc = current_sc.tile;
+    const packed_cell &next_pc = next_sc.tile;
+
+    if (next_pc.fg != current_pc.fg
+        || next_pc.fg.tile() == TILEP_PLAYER)
+    {
+        return false;
+    }
+    if (next_pc.bg != current_pc.bg || next_pc.cloud != current_pc.cloud)
+        return false;
+    if (next_pc.icons != current_pc.icons)
+        return false;
+
+    if (Options.show_blood
+        && (next_pc.is_bloody != current_pc.is_bloody
+            || next_pc.old_blood != current_pc.old_blood))
+    {
+        return false;
+    }
+
+    if (next_pc.is_silenced != current_pc.is_silenced
+        || next_pc.halo != current_pc.halo
+        || next_pc.is_highlighted_summoner != current_pc.is_highlighted_summoner
+        || next_pc.is_sanctuary != current_pc.is_sanctuary
+        || next_pc.is_blasphemy != current_pc.is_blasphemy
+        || next_pc.has_bfb_corpse != current_pc.has_bfb_corpse
+        || next_pc.is_liquefied != current_pc.is_liquefied
+        || next_pc.orb_glow != current_pc.orb_glow
+        || next_pc.quad_glow != current_pc.quad_glow
+        || next_pc.disjunct != current_pc.disjunct
+        || next_pc.mangrove_water != current_pc.mangrove_water
+        || next_pc.awakened_forest != current_pc.awakened_forest
+        || next_pc.blood_rotation != current_pc.blood_rotation
+        || next_pc.travel_trail != current_pc.travel_trail)
+    {
+        return false;
+    }
+
+    if (_needs_flavour(next_pc)
+        && (next_pc.flv.floor != current_pc.flv.floor
+            || next_pc.flv.special != current_pc.flv.special
+            || !_needs_flavour(current_pc)))
+    {
+        return false;
+    }
+
+    if (next_pc.num_dngn_overlay != current_pc.num_dngn_overlay)
+        return false;
+    for (int i = 0; i < next_pc.num_dngn_overlay; i++)
+        if (next_pc.dngn_overlay[i] != current_pc.dngn_overlay[i])
+            return false;
+
+    if (get_cell_map_feature(current_mc) != get_cell_map_feature(gc))
+        return false;
+
+    return true;
+}
+
 void TilesFramework::_send_cell(const coord_def &gc,
                                 const screen_cell_t &current_sc, const screen_cell_t &next_sc,
                                 const map_cell &current_mc, const map_cell &next_mc,
@@ -1676,7 +1758,7 @@ void TilesFramework::_send_cell(const coord_def &gc,
             // XXX: Encode spell school overlays for parchments.
             if (fg_idx >= TILE_PARCHMENT_LOW && fg_idx <= TILE_PARCHMENT_HIGH)
             {
-                const item_def* item = next_pc.map_knowledge.item();
+                const item_def* item = next_mc.item();
                 if (item)
                 {
                     spell_type spell = static_cast<spell_type>(item->plus);
@@ -1890,26 +1972,36 @@ void TilesFramework::_send_cursor(cursor_type type)
     }
 }
 
+void TilesFramework::_sync_tile_map_knowledge(const coord_def &gc)
+{
+    screen_cell_t *cell = &m_next_view(gc);
+    if (map_bounds(gc))
+        cell->tile.map_knowledge.copy_terrain_from(env.map_knowledge(gc));
+    else
+        cell->tile.map_knowledge.clear();
+}
+
+void TilesFramework::_mcache_ref_cell(const coord_def &gc, bool inc)
+{
+    int fg_idx = m_current_view(gc).tile.fg.tile();
+    if (fg_idx >= TILEP_MCACHE_START)
+    {
+        mcache_entry *entry = mcache.get(fg_idx);
+        if (entry)
+        {
+            if (inc)
+                entry->inc_ref();
+            else
+                entry->dec_ref();
+        }
+    }
+}
+
 void TilesFramework::_mcache_ref(bool inc)
 {
     for (int y = 0; y < GYM; y++)
         for (int x = 0; x < GXM; x++)
-        {
-            coord_def gc(x, y);
-
-            int fg_idx = m_current_view(gc).tile.fg.tile();
-            if (fg_idx >= TILEP_MCACHE_START)
-            {
-                mcache_entry *entry = mcache.get(fg_idx);
-                if (entry)
-                {
-                    if (inc)
-                        entry->inc_ref();
-                    else
-                        entry->dec_ref();
-                }
-            }
-        }
+            _mcache_ref_cell(coord_def(x, y), inc);
 }
 
 void TilesFramework::_send_map(bool spectator_only)
@@ -1971,6 +2063,10 @@ void TilesFramework::_send_map(bool spectator_only)
     if (flash_colour == BLACK)
         flash_colour = viewmap_flash_colour();
 
+    vector<coord_def> updated_cells;
+    if (!force_full && !spectator_only)
+        updated_cells.reserve(128);
+
     json_open_array("cells");
     for (int y = 0; y < GYM; y++)
         for (int x = 0; x < GXM; x++)
@@ -1989,6 +2085,21 @@ void TilesFramework::_send_map(bool spectator_only)
                 else
                     draw_cell(cell, gc, false, flash_colour, you.flash_alpha);
 
+                // Ensure adjacent cells' terrain knowledge is current for
+                // pack_cell_overlays (which checks 8-neighbours).
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                            continue;
+                        const coord_def adj(x + dx, y + dy);
+                        if (adj.x >= 0 && adj.x < GXM
+                            && adj.y >= 0 && adj.y < GYM)
+                        {
+                            _sync_tile_map_knowledge(adj);
+                        }
+                    }
+
                 pack_cell_overlays(gc, m_next_view);
             }
 
@@ -1996,6 +2107,16 @@ void TilesFramework::_send_map(bool spectator_only)
 
             if (m_origin.equals(-1, -1))
                 m_origin = gc;
+
+            const screen_cell_t& sc = force_full ? default_cell
+                : m_current_view(gc);
+            const map_cell& mc = force_full ? default_map_cell
+                : m_current_map_knowledge(gc);
+            const screen_cell_t& next_sc = m_next_view(gc);
+            const map_cell& next_mc = env.map_knowledge(gc);
+
+            if (!force_full && _cell_unchanged(gc, sc, next_sc, mc, next_mc))
+                continue;
 
             json_open_object();
             if (send_gc
@@ -2007,22 +2128,25 @@ void TilesFramework::_send_map(bool spectator_only)
                 json_treat_as_empty();
             }
 
-            const screen_cell_t& sc = force_full ? default_cell
-                : m_current_view(gc);
-            const map_cell& mc = force_full ? default_map_cell
-                : m_current_map_knowledge(gc);
             _send_cell(gc,
                        sc,
-                       m_next_view(gc),
-                       mc, env.map_knowledge(gc),
+                       next_sc,
+                       mc, next_mc,
                        new_monster_locs, force_full);
 
-            if (!json_is_empty())
+            const bool emitted = !json_is_empty();
+            if (emitted)
             {
                 send_gc = false;
                 last_gc = gc;
             }
             json_close_object(true);
+
+            if (!force_full && !spectator_only
+                && (emitted || next_mc.monsterinfo() || mc.monsterinfo()))
+            {
+                updated_cells.push_back(gc);
+            }
         }
     json_close_array(true);
 
@@ -2037,14 +2161,29 @@ void TilesFramework::_send_map(bool spectator_only)
     if (spectator_only)
         return;
 
-    if (m_mcache_ref_done)
-        _mcache_ref(false);
+    if (force_full || !m_mcache_ref_done)
+    {
+        if (m_mcache_ref_done)
+            _mcache_ref(false);
 
-    m_current_map_knowledge = env.map_knowledge;
-    m_current_view = m_next_view;
+        m_current_map_knowledge = env.map_knowledge;
+        m_current_view = m_next_view;
 
-    _mcache_ref(true);
-    m_mcache_ref_done = true;
+        _mcache_ref(true);
+        m_mcache_ref_done = true;
+    }
+    else if (!updated_cells.empty())
+    {
+        for (const coord_def &gc : updated_cells)
+            _mcache_ref_cell(gc, false);
+
+        for (const coord_def &gc : updated_cells)
+        {
+            m_current_map_knowledge(gc) = env.map_knowledge(gc);
+            m_current_view(gc) = m_next_view(gc);
+            _mcache_ref_cell(gc, true);
+        }
+    }
 
     m_monster_locs = new_monster_locs;
 }
@@ -2137,20 +2276,44 @@ void TilesFramework::load_dungeon(const crawl_view_buffer &vbuf,
                 mark_for_redraw(coord_def(x, y));
         }
 
-    // re-cache the map knowledge for the whole map, not just the updated portion
-    // fixes render bugs for out-of-LOS when transitioning levels in shoals/slime
-    for (int y = 0; y < GYM; y++)
-        for (int x = 0; x < GXM; x++)
-        {
-            const coord_def cache_gc(x, y);
-            screen_cell_t *cell = &m_next_view(cache_gc);
-            cell->tile.map_knowledge = map_bounds(cache_gc) ? env.map_knowledge(cache_gc) : map_cell();
-        }
-
     m_next_view_tl = view2grid(coord_def(1, 1));
     m_next_view_br = view2grid(crawl_view.viewsz);
 
-    // Copy vbuf into m_next_view
+    if (m_need_full_map)
+    {
+        // Re-cache terrain knowledge for the whole map on level transitions so
+        // out-of-LOS pack_cell_overlays never reads a previous level's terrain.
+        for (int y = 0; y < GYM; y++)
+            for (int x = 0; x < GXM; x++)
+                _sync_tile_map_knowledge(coord_def(x, y));
+    }
+    else
+    {
+        // Sync only the 1-tile border around the viewport; interior cells are
+        // copied directly from vbuf below, and redraw cells sync their own
+        // neighbours in _send_map before pack_cell_overlays.
+        const int min_x = max(0, m_next_view_tl.x - 1);
+        const int max_x = min(GXM - 1, m_next_view_br.x + 1);
+        const int min_y = max(0, m_next_view_tl.y - 1);
+        const int max_y = min(GYM - 1, m_next_view_br.y + 1);
+        for (int y = min_y; y <= max_y; y++)
+        {
+            if (y == min_y || y == max_y)
+            {
+                for (int x = min_x; x <= max_x; x++)
+                    _sync_tile_map_knowledge(coord_def(x, y));
+            }
+            else
+            {
+                _sync_tile_map_knowledge(coord_def(min_x, y));
+                if (max_x != min_x)
+                    _sync_tile_map_knowledge(coord_def(max_x, y));
+            }
+        }
+    }
+
+    // Copy vbuf into m_next_view first so pack_cell_overlays sees all updated
+    // cells (including bottom-right neighbours) on the second pass.
     for (int y = 0; y < vbuf.size().y; y++)
         for (int x = 0; x < vbuf.size().x; x++)
         {
@@ -2163,10 +2326,21 @@ void TilesFramework::load_dungeon(const crawl_view_buffer &vbuf,
             screen_cell_t *cell = &m_next_view(grid);
 
             *cell = ((const screen_cell_t *) vbuf)[x + vbuf.size().x * y];
-            pack_cell_overlays(grid, m_next_view);
 
             mark_clean(grid); // Remove redraw flag
             mark_dirty(grid);
+        }
+
+    for (int y = 0; y < vbuf.size().y; y++)
+        for (int x = 0; x < vbuf.size().x; x++)
+        {
+            coord_def pos(x+1, y+1);
+            coord_def grid = view2grid(pos);
+
+            if (grid.x < 0 || grid.x >= GXM || grid.y < 0 || grid.y >= GYM)
+                continue;
+
+            pack_cell_overlays(grid, m_next_view);
         }
 
     m_next_gc = gc;

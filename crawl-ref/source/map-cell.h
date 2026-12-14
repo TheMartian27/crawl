@@ -146,6 +146,31 @@ struct map_cell
         return *this;
     }
 
+    // Copy only the terrain/cloud fields needed by tile overlay packing
+    // (pack_cell_overlays), avoiding heap copies of item_def and monster_info.
+    void copy_terrain_from(const map_cell& o)
+    {
+        if (this == &o)
+            return;
+
+        flags = o.flags;
+        _feat = o._feat;
+        _feat_colour = o._feat_colour;
+        if (o._cloud)
+        {
+            if (_cloud)
+                *_cloud = *o._cloud;
+            else
+                _cloud = make_unique<cloud_info>(*o._cloud);
+        }
+        else if (_cloud)
+            _cloud.reset();
+        if (_item)
+            _item.reset();
+        if (_mons)
+            _mons.reset();
+    }
+
     // move constructor
     map_cell(map_cell&& o) noexcept = default;
     // move assignment
