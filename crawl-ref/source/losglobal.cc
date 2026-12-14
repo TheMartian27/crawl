@@ -6,6 +6,7 @@
 #include "coordit.h"
 #include "libutil.h"
 #include "los-def.h"
+#include "player.h"
 
 #define LOS_KNOWN 4
 
@@ -16,6 +17,17 @@ static const int o_half_y = LOS_MAX_RANGE;
 typedef halflos_t globallos_t[GXM][GYM];
 
 static globallos_t globallos;
+
+// Small L1-resident cache dedicated to you.pos() so monster LOS queries never
+// evict it. Avoids strided lookups across the ~856 KB globallos table when
+// player::see_cell() is queried hundreds of times per turn.
+struct los_center_cache
+{
+    coord_def center = coord_def(-1, -1);
+    losfield_t known_mask = 0;
+    losfield_t grid[2 * LOS_MAX_RANGE + 1][2 * LOS_MAX_RANGE + 1];
+};
+static los_center_cache player_los;
 
 static losfield_t* _lookup_globallos(const coord_def& p, const coord_def& q)
 {
@@ -36,6 +48,16 @@ static losfield_t* _lookup_globallos(const coord_def& p, const coord_def& q)
 static void _save_los(los_def* los, los_type l)
 {
     const coord_def o = los->get_center();
+    const bool cache_player = (o == you.pos() && map_bounds(o));
+    if (cache_player)
+    {
+        if (player_los.center != o || !player_los.known_mask)
+        {
+            player_los.center = o;
+            player_los.known_mask = 0;
+            memset(player_los.grid, 0, sizeof(player_los.grid));
+        }
+    }
     int y1 = o.y - LOS_MAX_RANGE;
     int y2 = o.y + LOS_MAX_RANGE;
     int x1 = o.x - LOS_MAX_RANGE;
@@ -52,10 +74,20 @@ static void _save_los(los_def* los, los_type l)
                 continue;
             *flags |= l << LOS_KNOWN;
             if (los->see_cell(ri))
+            {
                 *flags |= l;
+                if (cache_player)
+                    player_los.grid[x - o.x + LOS_MAX_RANGE][y - o.y + LOS_MAX_RANGE] |= l;
+            }
             else
+            {
                 *flags &= ~l;
+                if (cache_player)
+                    player_los.grid[x - o.x + LOS_MAX_RANGE][y - o.y + LOS_MAX_RANGE] &= ~l;
+            }
         }
+    if (cache_player)
+        player_los.known_mask |= l;
 }
 
 // Opacity at p has changed.
@@ -68,12 +100,17 @@ void invalidate_los_around(const coord_def& p)
     for (int y = y1; y <= y2; y++)
         for (int x = x1; x <= x2; x++)
             memset(globallos[x][y], 0, sizeof(halflos_t));
+    if (player_los.known_mask
+        && (p - player_los.center).rdist() <= 2 * LOS_MAX_RANGE)
+    {
+        player_los.known_mask = 0;
+    }
 }
 
 void invalidate_los()
 {
-    for (rectangle_iterator ri(0); ri; ++ri)
-        memset(globallos[ri->x][ri->y], 0, sizeof(halflos_t));
+    memset(globallos, 0, sizeof(globallos));
+    player_los.known_mask = 0;
 }
 
 static void _update_globallos_at(const coord_def& p, los_type l)
@@ -113,10 +150,67 @@ static void _update_globallos_at(const coord_def& p, los_type l)
     }
 }
 
+static void _populate_player_los(const coord_def& p, los_type l)
+{
+    if (player_los.center != p || !player_los.known_mask)
+    {
+        player_los.center = p;
+        player_los.known_mask = 0;
+        memset(player_los.grid, 0, sizeof(player_los.grid));
+    }
+
+    for (int dy = -LOS_MAX_RANGE; dy <= LOS_MAX_RANGE; ++dy)
+        for (int dx = -LOS_MAX_RANGE; dx <= LOS_MAX_RANGE; ++dx)
+        {
+            const coord_def q(p.x + dx, p.y + dy);
+            losfield_t* flags = _lookup_globallos(p, q);
+            if (!flags)
+                continue;
+            if (!(*flags & (l << LOS_KNOWN)))
+            {
+                // _update_globallos_at -> _save_los populates player_los directly.
+                _update_globallos_at(p, l);
+                return;
+            }
+            if (*flags & l)
+                player_los.grid[dx + LOS_MAX_RANGE][dy + LOS_MAX_RANGE] |= l;
+        }
+    player_los.known_mask |= l;
+}
+
 bool cell_see_cell(const coord_def& p, const coord_def& q, los_type l)
 {
     if (l == LOS_NONE)
         return true;
+
+    if (p == player_los.center && (player_los.known_mask & l))
+    {
+        if (!map_bounds(q))
+            return false;
+        const int dx = q.x - p.x;
+        const int dy = q.y - p.y;
+        if (dx < -LOS_RADIUS || dx > LOS_RADIUS
+            || dy < -LOS_RADIUS || dy > LOS_RADIUS)
+        {
+            return false;
+        }
+        return (player_los.grid[dx + LOS_MAX_RANGE][dy + LOS_MAX_RANGE] & l) != 0;
+    }
+
+    if (p == you.pos() && map_bounds(p))
+    {
+        _populate_player_los(p, l);
+        if (!map_bounds(q))
+            return false;
+        const int dx = q.x - p.x;
+        const int dy = q.y - p.y;
+        if (dx < -LOS_RADIUS || dx > LOS_RADIUS
+            || dy < -LOS_RADIUS || dy > LOS_RADIUS)
+        {
+            return false;
+        }
+        return (player_los.grid[dx + LOS_MAX_RANGE][dy + LOS_MAX_RANGE] & l) != 0;
+    }
 
     losfield_t* flags = _lookup_globallos(p, q);
 
@@ -127,5 +221,5 @@ bool cell_see_cell(const coord_def& p, const coord_def& q, los_type l)
         _update_globallos_at(p, l);
 
     ASSERT(*flags & (l << LOS_KNOWN));
-    return *flags & l;
+    return (*flags & l) != 0;
 }
