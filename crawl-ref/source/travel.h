@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "bitary.h"
 #include "command-type.h"
 #include "daction-type.h"
 #include "exclude.h"
@@ -564,8 +565,9 @@ protected:
 
     vector<coord_def> *features;
 
-    // List of unexplored and unreachable points.
-    set<coord_def> unreachables;
+    // Bitmap of unexplored and unreachable points.
+    FixedBitArray<GXM, GYM> unreachables;
+    bool has_unreachables;
 
     travel_distance_col *point_distance;
 

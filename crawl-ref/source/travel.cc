@@ -1346,6 +1346,7 @@ travel_pathfind::travel_pathfind()
       ls(nullptr), need_for_greed(false), autopickup(false),
       unexplored_place(), greedy_place(), unexplored_dist(0), greedy_dist(0),
       refdist(nullptr), reseed_points(), features(nullptr), unreachables(),
+      has_unreachables(false),
       point_distance(travel_point_distance), next_iter_points(0),
       traveled_distance(0), circ_index(0)
 {
@@ -1692,7 +1693,7 @@ void travel_pathfind::check_square_greed(const coord_def &c)
 bool travel_pathfind::path_flood(const coord_def &c, const coord_def &dc)
 {
     // Squares outside the map cannot be explored or moved to.
-    if (!map_bounds(dc) || unreachables.count(dc))
+    if (!map_bounds(dc) || unreachables(dc))
         return false;
 
     if (floodout
@@ -1725,7 +1726,10 @@ bool travel_pathfind::path_flood(const coord_def &c, const coord_def &dc)
                 // We can't even see the place.
                 // Let's store it and look for another.
                 if (unexplored_dist < 0)
-                    unreachables.insert(dc);
+                {
+                    unreachables.set(dc);
+                    has_unreachables = true;
+                }
                 else
                     _set_target_square(unexplored_place);
             }
@@ -2009,7 +2013,7 @@ int travel_pathfind::explore_status()
         status |= EST_GREED_UNFULFILLED;
 
     const coord_def unexplored = unexplored_place;
-    if (unexplored.x || unexplored.y || !unreachables.empty())
+    if (unexplored.x || unexplored.y || has_unreachables)
         status |= EST_PARTLY_EXPLORED;
 
     return status;
