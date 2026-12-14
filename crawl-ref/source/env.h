@@ -69,7 +69,7 @@ struct crawl_environment
     MapKnowledge                             map_knowledge;
     // Forgotten map knowledge (X^F)
     unique_ptr<MapKnowledge>                 map_forgotten;
-    set<coord_def> visible;
+    vector<coord_def> visible;
 
     // Tracking of invisible monsters that the player was recently aware of,
     // but cannot currently see.

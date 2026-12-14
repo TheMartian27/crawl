@@ -196,7 +196,7 @@ void set_terrain_visible(const coord_def c)
     if (!(cell->flags & MAP_VISIBLE_FLAG))
     {
         cell->flags |= MAP_VISIBLE_FLAG;
-        env.visible.insert(c);
+        env.visible.push_back(c);
     }
     cell->flags &= ~(MAP_DETECTED_MONSTER | MAP_DETECTED_ITEM);
 }
