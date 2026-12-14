@@ -454,10 +454,12 @@ public:
             for (rectangle_iterator ri(1); ri; ++ri)
             {
                 const coord_def p(*ri);
+                if (!env.map_knowledge(p).known())
+                    continue;
                 cell_travel_safety &ts(safegrid(p));
                 ts.safe = is_travelsafe_square(p, false);
                 ts.safe_if_ignoring_hostile_terrain =
-                    is_travelsafe_square(p, true);
+                    ts.safe || is_travelsafe_square(p, true);
             }
             _travel_safe_grid = std::move(tsgrid);
         }
@@ -1695,6 +1697,14 @@ bool travel_pathfind::path_flood(const coord_def &c, const coord_def &dc)
     // Squares outside the map cannot be explored or moved to.
     if (!map_bounds(dc) || unreachables(dc))
         return false;
+
+    // Already-visited seen squares (other than dest) cannot be re-queued, so
+    // skip redundant is_travelsafe_square() checks from their other neighbours.
+    if (point_distance[dc.x][dc.y] && dc != dest
+        && (!floodout || env.map_knowledge(dc).seen()))
+    {
+        return false;
+    }
 
     if (floodout
         && (runmode == RMODE_EXPLORE || runmode == RMODE_EXPLORE_GREEDY))
