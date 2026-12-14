@@ -123,16 +123,15 @@ static void _add_directional_overlays(const coord_def& gc, crawl_view_buffer& vb
                                       uint8_t tile_mask = 0xFF)
 {
     auto& cell = vbuf(gc).tile;
+    if (feat_is_wall(cell.map_knowledge.feat()))
+        return;
 
     uint8_t dir_mask = 0;
 
     for (int i = 0; i < 8; ++i)
     {
-        if (!pred(gc + overlay_directions[i], vbuf)
-            || feat_is_wall(cell.map_knowledge.feat()))
-        {
+        if (!pred(gc + overlay_directions[i], vbuf))
             continue;
-        }
 
         if (i > 3)
         {
