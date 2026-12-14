@@ -97,10 +97,170 @@ static bool _merge_items_into_inv(item_def &it, int quant_got,
 static bool will_autopickup   = false;
 static bool will_autoinscribe = false;
 
-static inline string _autopickup_item_name(const item_def &item)
+#include <unordered_map>
+
+namespace
 {
-    return userdef_annotate_item(STASH_LUA_SEARCH_ANNOTATE, &item)
-           + item_prefix(item, false) + " " + item.name(DESC_PLAIN);
+struct AutopickupItemKey
+{
+    uint8_t base_type;
+    uint8_t sub_type;
+    uint8_t ident_shop_inv;
+    uint8_t ignore_force;
+    short plus;
+    short plus2;
+    int special;
+    uint32_t flags;
+    short quantity;
+    uint16_t rnd;
+    string inscription;
+
+    bool operator==(const AutopickupItemKey &o) const
+    {
+        return base_type == o.base_type
+            && sub_type == o.sub_type
+            && ident_shop_inv == o.ident_shop_inv
+            && ignore_force == o.ignore_force
+            && plus == o.plus
+            && plus2 == o.plus2
+            && special == o.special
+            && flags == o.flags
+            && quantity == o.quantity
+            && rnd == o.rnd
+            && inscription == o.inscription;
+    }
+};
+
+struct AutopickupItemKeyHash
+{
+    size_t operator()(const AutopickupItemKey &k) const noexcept
+    {
+        size_t h = k.base_type;
+        h = h * 31 + k.sub_type;
+        h = h * 31 + k.ident_shop_inv;
+        h = h * 31 + k.ignore_force;
+        h = h * 31 + static_cast<unsigned short>(k.plus);
+        h = h * 31 + static_cast<unsigned short>(k.plus2);
+        h = h * 31 + static_cast<unsigned int>(k.special);
+        h = h * 31 + k.flags;
+        h = h * 31 + static_cast<unsigned short>(k.quantity);
+        h = h * 31 + k.rnd;
+        if (!k.inscription.empty())
+            h ^= hash<string>()(k.inscription) + 0x9e3779b9 + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct AutopickupNameEnv
+{
+    species_type species;
+    transformation form;
+    god_type religion;
+    branch_type branch;
+    int depth;
+
+    bool operator==(const AutopickupNameEnv &o) const
+    {
+        return species == o.species && form == o.form && religion == o.religion
+            && branch == o.branch && depth == o.depth;
+    }
+};
+
+struct AutopickupDecisionEnv
+{
+    int elapsed_time;
+    branch_type branch;
+    int depth;
+    int gold;
+    int xl;
+    god_type religion;
+    transformation form;
+    int autopickup_on;
+    bool pickup_thrown;
+    uint64_t inv_hash;
+
+    bool operator==(const AutopickupDecisionEnv &o) const
+    {
+        return elapsed_time == o.elapsed_time && branch == o.branch
+            && depth == o.depth && gold == o.gold && xl == o.xl
+            && religion == o.religion && form == o.form
+            && autopickup_on == o.autopickup_on
+            && pickup_thrown == o.pickup_thrown && inv_hash == o.inv_hash;
+    }
+};
+
+static AutopickupItemKey _make_autopickup_key(const item_def &item,
+                                              bool ignore_force)
+{
+    AutopickupItemKey k;
+    k.base_type = static_cast<uint8_t>(item.base_type);
+    k.sub_type = item.sub_type;
+    k.ident_shop_inv = (item.is_identified() ? 1 : 0)
+                     | (in_inventory(item) ? 2 : 0)
+                     | (is_shop_item(item) ? 4 : 0);
+    k.ignore_force = ignore_force ? 1 : 0;
+    k.plus = item.plus;
+    k.plus2 = item.plus2;
+    k.special = item.special;
+    k.flags = item.flags;
+    k.quantity = item.quantity;
+    k.rnd = item.rnd;
+    k.inscription = item.inscription;
+    return k;
+}
+
+static uint64_t _inventory_fingerprint()
+{
+    uint64_t h = 1469598103934665603ULL;
+    for (int i = 0; i < ENDOFPACK; ++i)
+    {
+        const item_def &it = you.inv[i];
+        if (!it.defined())
+            continue;
+        uint64_t v = (static_cast<uint64_t>(i) << 48)
+                   ^ (static_cast<uint64_t>(it.base_type) << 40)
+                   ^ (static_cast<uint64_t>(it.sub_type) << 32)
+                   ^ (static_cast<uint64_t>(static_cast<uint16_t>(it.plus)) << 16)
+                   ^ static_cast<uint16_t>(it.quantity)
+                   ^ (static_cast<uint64_t>(it.flags) << 1)
+                   ^ (it.is_identified() ? 1ULL : 0ULL);
+        h = (h ^ v) * 1099511628211ULL;
+    }
+    return h;
+}
+} // namespace
+
+static string _autopickup_item_name(const item_def &item)
+{
+    if (!item.props.empty())
+    {
+        return userdef_annotate_item(STASH_LUA_SEARCH_ANNOTATE, &item)
+               + item_prefix(item, false) + " " + item.name(DESC_PLAIN);
+    }
+
+    static bool name_cache_valid = false;
+    static AutopickupNameEnv cached_env;
+    static unordered_map<AutopickupItemKey, string, AutopickupItemKeyHash> name_cache;
+
+    const AutopickupNameEnv cur_env = {
+        you.species, you.form, you.religion, you.where_are_you, you.depth
+    };
+    if (!name_cache_valid || !(cached_env == cur_env) || name_cache.size() > 512)
+    {
+        name_cache.clear();
+        cached_env = cur_env;
+        name_cache_valid = true;
+    }
+
+    const AutopickupItemKey key = _make_autopickup_key(item, false);
+    auto it = name_cache.find(key);
+    if (it != name_cache.end())
+        return it->second;
+
+    string res = userdef_annotate_item(STASH_LUA_SEARCH_ANNOTATE, &item)
+                 + item_prefix(item, false) + " " + item.name(DESC_PLAIN);
+    name_cache.emplace(key, res);
+    return res;
 }
 
 // Used to be called "unlink_items", but all it really does is make
@@ -3170,6 +3330,32 @@ static bool _is_option_autopickup(const item_def &item, bool ignore_force)
     else
         return false;
 
+    static bool decision_cache_valid = false;
+    static AutopickupDecisionEnv cached_env;
+    static unordered_map<AutopickupItemKey, bool, AutopickupItemKeyHash> decision_cache;
+    const bool use_cache = item.props.empty();
+    AutopickupItemKey cache_key;
+    if (use_cache)
+    {
+        const AutopickupDecisionEnv cur_env = {
+            you.elapsed_time, you.where_are_you, you.depth, you.gold,
+            you.experience_level, you.religion, you.form,
+            Options.autopickup_on, Options.pickup_thrown,
+            _inventory_fingerprint()
+        };
+        if (!decision_cache_valid || !(cached_env == cur_env)
+            || decision_cache.size() > 256)
+        {
+            decision_cache.clear();
+            cached_env = cur_env;
+            decision_cache_valid = true;
+        }
+        cache_key = _make_autopickup_key(item, ignore_force);
+        auto it = decision_cache.find(cache_key);
+        if (it != decision_cache.end())
+            return it->second;
+    }
+
     // the special-cased gold here is because this call can become very heavy
     // for gozag players under extreme circumstances
     const string iname = item.base_type == OBJ_GOLD
@@ -3184,15 +3370,24 @@ static bool _is_option_autopickup(const item_def &item, bool ignore_force)
              clua.error.c_str());
     }
 
+    bool result;
     if (res.is_bool())
-        return bool(res);
+        result = bool(res);
+    else
+    {
+        // Check for initial settings
+        result = Options.autopickups[item.base_type];
+        for (const pair<text_pattern, bool>& option : Options.force_autopickup)
+            if (option.first.matches(iname))
+            {
+                result = option.second;
+                break;
+            }
+    }
 
-    // Check for initial settings
-    for (const pair<text_pattern, bool>& option : Options.force_autopickup)
-        if (option.first.matches(iname))
-            return option.second;
-
-    return Options.autopickups[item.base_type];
+    if (use_cache)
+        decision_cache.emplace(std::move(cache_key), result);
+    return result;
 }
 
 /** Is the item something that we should try to autopickup?
