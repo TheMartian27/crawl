@@ -115,9 +115,33 @@ struct map_cell
         flags = o.flags;
         _feat = o._feat;
         _feat_colour = o._feat_colour;
-        _cloud = o._cloud ? make_unique<cloud_info>(*o._cloud) : nullptr;
-        _item = o._item ? make_unique<item_def>(*o._item) : nullptr;
-        _mons = o._mons ? make_unique<monster_info>(*o._mons) : nullptr;
+        if (o._cloud)
+        {
+            if (_cloud)
+                *_cloud = *o._cloud;
+            else
+                _cloud = make_unique<cloud_info>(*o._cloud);
+        }
+        else
+            _cloud.reset();
+        if (o._item)
+        {
+            if (_item)
+                *_item = *o._item;
+            else
+                _item = make_unique<item_def>(*o._item);
+        }
+        else
+            _item.reset();
+        if (o._mons)
+        {
+            if (_mons)
+                *_mons = *o._mons;
+            else
+                _mons = make_unique<monster_info>(*o._mons);
+        }
+        else
+            _mons.reset();
 
         return *this;
     }

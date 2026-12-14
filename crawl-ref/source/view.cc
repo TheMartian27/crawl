@@ -586,7 +586,8 @@ void run_animation(animation_type anim, use_animation_type type, bool cleanup)
 
 static bool _view_is_updating = false;
 
-crawl_view_buffer view_dungeon(animation *a, bool anim_updates, view_renderer *renderer);
+static void _view_dungeon_into(crawl_view_buffer &vbuf, animation *a,
+                               bool anim_updates, view_renderer *renderer);
 
 static bool _viewwindow_should_render()
 {
@@ -691,7 +692,8 @@ void viewwindow(bool show_updates, bool tiles_only, animation *a, view_renderer 
 
         if (_viewwindow_should_render())
         {
-            const auto vbuf = view_dungeon(a, anim_updates, renderer);
+            static crawl_view_buffer vbuf;
+            _view_dungeon_into(vbuf, a, anim_updates, renderer);
 
             you.last_view_update = you.num_turns;
 #ifndef USE_TILE_LOCAL
@@ -873,9 +875,11 @@ static void add_overlays(const coord_def& gc, screen_cell_t* cell)
  * @param a[in] the animation to be showing, if any.
  * @return A new view buffer with the rendered content.
  */
-crawl_view_buffer view_dungeon(animation *a, bool anim_updates, view_renderer *renderer)
+static void _view_dungeon_into(crawl_view_buffer &vbuf, animation *a,
+                               bool anim_updates, view_renderer *renderer)
 {
-    crawl_view_buffer vbuf(crawl_view.viewsz);
+    if (vbuf.size() != crawl_view.viewsz)
+        vbuf = crawl_view_buffer(crawl_view.viewsz);
 
     screen_cell_t *cell(vbuf);
 
@@ -906,8 +910,6 @@ crawl_view_buffer view_dungeon(animation *a, bool anim_updates, view_renderer *r
 
     if (renderer)
         renderer->render(vbuf);
-
-    return vbuf;
 }
 
 void draw_cell(screen_cell_t *cell, const coord_def &gc,

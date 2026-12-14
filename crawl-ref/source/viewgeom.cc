@@ -268,10 +268,43 @@ crawl_view_buffer::crawl_view_buffer(const crawl_view_buffer &rhs)
     }
 }
 
-const crawl_view_buffer &crawl_view_buffer::operator = (crawl_view_buffer rhs)
+crawl_view_buffer::crawl_view_buffer(crawl_view_buffer &&rhs) noexcept
+    : m_size(rhs.m_size)
+    , m_buffer(rhs.m_buffer)
 {
-    swap(m_size, rhs.m_size);
-    swap(m_buffer, rhs.m_buffer);
+    rhs.m_size = coord_def(0, 0);
+    rhs.m_buffer = nullptr;
+}
+
+const crawl_view_buffer &crawl_view_buffer::operator = (const crawl_view_buffer &rhs)
+{
+    if (this == &rhs)
+        return *this;
+    if (m_size != rhs.m_size || (!m_buffer && rhs.m_buffer))
+    {
+        if (rhs.m_buffer)
+            resize(rhs.m_size);
+        else
+            clear();
+    }
+    if (rhs.m_buffer && m_buffer)
+    {
+        size_t count = m_size.x * m_size.y;
+        copy(rhs.m_buffer, rhs.m_buffer + count, m_buffer);
+    }
+    return *this;
+}
+
+const crawl_view_buffer &crawl_view_buffer::operator = (crawl_view_buffer &&rhs) noexcept
+{
+    if (this != &rhs)
+    {
+        delete [] m_buffer;
+        m_size = rhs.m_size;
+        m_buffer = rhs.m_buffer;
+        rhs.m_size = coord_def(0, 0);
+        rhs.m_buffer = nullptr;
+    }
     return *this;
 }
 
