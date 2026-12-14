@@ -195,15 +195,17 @@ vector<monster* > get_nearby_monsters(bool want_move,
 
     vector<monster* > mons;
 
-    // Sweep every visible square within range.
-    for (vision_iterator ri(you); ri; ++ri)
+    // Sweep squares within range in vision_iterator order, checking
+    // monster_at() before you.see_cell() to avoid LOS queries on empty cells.
+    for (radius_iterator ri(you.pos(), LOS_NONE); ri; ++ri)
     {
         if (ri->distance_from(you.pos()) > range)
             continue;
 
         if (monster* mon = monster_at(*ri))
         {
-            if (mon->alive()
+            if (you.see_cell(*ri)
+                && mon->alive()
                 && (!require_known || you.aware_of(*mon))
                 && (!dangerous_only || !mons_is_safe(mon, want_move,
                                                      consider_user_options,
